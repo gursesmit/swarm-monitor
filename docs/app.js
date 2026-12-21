@@ -2,6 +2,8 @@
 
 const $ = id => document.getElementById(id);
 const feed = "https://raw.githubusercontent.com/gursesmit/swarm-monitor/feed/state.json";
+const latest = "https://api.github.com/repos/gursesmit/swarm-monitor/contents/state.json?ref=feed";
+let nextLookup=0, throttledUntil=0, lastRecordRead=0;
 const storeName = "swarm-monitor.key.v1";
 const stageNames = ["Proposals", "Peer reviews", "Group reports"];
 const titles = {proposal:"Proposing", critique:"Peer review", synthesis:"Synthesizing", preflight:"Preflight",
@@ -161,8 +163,9 @@ function notices(){
     const notes=[];
     if(offline)notes.push("Could not refresh. Showing the last readable snapshot.");
     if(wentBack)notes.push("An older snapshot was ignored. Waiting for GitHub to update.");
-    if(snapshot.unreadable)notes.push(`${snapshot.unreadable} unreadable run record(s) excluded.`);
+    if(snapshot.unreadable)notes.push(`${snapshot.unreadable} unreadable ${snapshot.unreadable===1?"run excluded":"runs excluded"}.`);
     if(snapshot.runs.some(q=>category(q)==="stale"))notes.push("Some runs have not reported progress for over 150 seconds. Their current state is unknown.");
+    if(!lastRecordRead || lastRead-lastRecordRead>180)notes.push("Using the GitHub file cache. Recent updates may be delayed.");
     if(now()-snapshot.published>3600)notes.push(`No published changes for ${duration(now()-snapshot.published)}. The observer may be idle or offline.`);
     $("alert").hidden=!notes.length;
     $("alert").textContent=notes.join(" ");
@@ -219,6 +222,35 @@ function session(value){
         else sessionStorage.removeItem(storeName);
     }catch{ return ""; }
 }
+async function readFeed(signal,force){
+    const options={signal,credentials:"omit",cache:"no-store",referrerPolicy:"no-referrer",redirect:"error"};
+    const currentTime=now();
+    // Raw files can trail a newer branch head. Consult the contents endpoint on
+    // open, manual refresh and periodically. Do not retry on a throttled API.
+    if((!snapshot || force || currentTime>=nextLookup) && currentTime>=throttledUntil){
+        nextLookup=currentTime+90;
+        try{
+            const resp=await fetch(latest,{...options,headers:{Accept:"application/vnd.github+json"}});
+            const left=resp.headers.get("x-ratelimit-remaining");
+            const expires=Number(resp.headers.get("x-ratelimit-reset"))||currentTime+300;
+            if(resp.status===429||resp.status===403||left==="0")throttledUntil=Math.max(expires,currentTime+90);
+            if(resp.ok){
+                if(left!==null && Number(left)>20 && expires>currentTime){
+                    const cadence=Math.ceil((expires-currentTime)/Math.max(1,Number(left)-8));
+                    nextLookup=currentTime+Math.max(60,cadence);
+                }
+                const file=await resp.json();
+                if(file.encoding==="base64" && typeof file.content==="string" && file.size<1000000){
+                    const envelope=JSON.parse(atob(file.content));
+                    return {envelope,direct:true};
+                }
+            }
+        }catch(err){if(signal.aborted)throw err;}
+    }
+    const resp=await fetch(feed,options);
+    if(!resp.ok)throw Error("Feed unavailable");
+    return {envelope:await resp.json(),direct:false};
+}
 async function refresh(token=key,force=false){
     if(inFlight||!token)return;
     if(!/^[a-zA-Z0-9_-]{43}$/.test(token)){
@@ -232,22 +264,21 @@ async function refresh(token=key,force=false){
     $("message").textContent="Opening the latest snapshot…";
     let downloaded=false;
     try {
-        const version=force?Date.now():Math.floor(Date.now()/30000);
-        const resp=await fetch(feed+"?v="+version,{signal:ctl.signal,credentials:"omit",cache:"no-store",referrerPolicy:"no-referrer",redirect:"error"});
-        if(!resp.ok)throw Error("Feed unavailable");
-        const frame=await resp.json();
+        const {envelope:frame,direct}=await readFeed(ctl.signal,force);
         downloaded=true;
         const next=await decode(frame,token);
         if(inFlight!==ctl)return;
         key=token;session(key);$("secret").value="";
         offline=false;
         lastRead=now();
-        wentBack=!!snapshot && next.published<snapshot.published;
-        if(!wentBack)snapshot=next;
+        const older=!!snapshot && next.published<snapshot.published;
+        if(direct)lastRecordRead=lastRead;
+        wentBack=older && (direct || lastRead-lastRecordRead>120);
+        if(!older)snapshot=next;
         $("dashboard").hidden=$("tools").hidden=false;
         $("gate").hidden=$("private").hidden=true;
         render();
-        if(force&&!wentBack)toast("Latest snapshot loaded");
+        if(force)toast(older?"Kept the newer snapshot":direct?"GitHub snapshot checked":"Loaded from the file cache");
     }catch{
         if(inFlight!==ctl)return;
         if(snapshot){offline=true;notices();}

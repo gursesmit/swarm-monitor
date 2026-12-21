@@ -11,7 +11,7 @@ Open the private viewer link in a modern browser. A bare link opens the lock scr
 - Planned runs have an input but no synchronized start. Running stages show completed responses from the last snapshot. A delayed snapshot gets its own warning.
 - Verified runs have a saved successful workflow receipt whose bindings were checked by the local observer. The page reports the recorded checks. It does not run a theorem prover.
 - Numerical thresholds describe fixed cases in each run. They do not certify generated answers, establish hardware readiness or count as independent new tests when repeated.
-- Refresh checks the published snapshot every 30 seconds while the tab is visible. A successful fetch says nothing about coordinator availability. The last change time and the selected run's update time are shown separately.
+- Refresh checks the published snapshot every 30 seconds while the tab is visible. On open, on manual refresh and periodically, the viewer asks GitHub for the current file on the feed branch. Cached copies may lag. The viewer keeps the newer copy for the duration of a session. A successful fetch says nothing about coordinator availability. The last change time and the selected run's update time are shown separately.
 
 ## Hosting
 
