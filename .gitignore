@@ -1,0 +1,14 @@
+private/
+*.log
+*.plist
+.env*
+.venv/
+.DS_Store
+*.py[cod]
+__pycache__/
+*.key
+node_modules/
+web/data.json
+
+/monitor/
+/state.json
