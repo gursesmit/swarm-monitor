@@ -1,16 +1,15 @@
 "use strict";
 
 const $ = id => document.getElementById(id);
-const feed = "https://raw.githubusercontent.com/gursesmit/swarm-monitor/feed/state.json";
-const latest = "https://api.github.com/repos/gursesmit/swarm-monitor/contents/state.json?ref=feed";
+const feed = "https://raw.githubusercontent.com/gursesmit/swarm-monitor/feed/status.json";
+const latest = "https://api.github.com/repos/gursesmit/swarm-monitor/contents/status.json?ref=feed";
 let nextLookup=0, throttledUntil=0, lastRecordRead=0;
-const storeName = "swarm-monitor.key.v1";
 const stageNames = ["Proposals", "Peer reviews", "Group reports"];
 const titles = {proposal:"Proposing", critique:"Peer review", synthesis:"Synthesizing", preflight:"Preflight",
     checking:"Checking", failed:"Failed", "needs-review":"Needs review", queued:"Planned",
     mismatch:"Evidence mismatch", verified:"Verified"};
 const filters = {all:"All runs", active:"Running", verified:"Verified", hold:"Needs review", planned:"Planned", stale:"Delayed"};
-let key = "", snapshot = null, focusId = 0, mode = "all", campaign = 0, stage = -1;
+let snapshot = null, focusId = 0, mode = "all", campaign = 0, stage = -1;
 let inFlight, toastTimer, staleCount = 0, lastRead = 0, offline = false, wentBack = false;
 
 const now = () => Math.floor(Date.now()/1000);
@@ -24,7 +23,7 @@ const model = r => r.model ? r.model+"B" : "—";
 const isPending = r => ["proposal","critique","synthesis","checking","preflight"].includes(r.phase);
 const category = r => isPending(r) ? (now()-r.updated>150 ? "stale" : "active") :
     r.phase==="verified" ? "verified" : r.phase==="queued" ? "planned" : "hold";
-const badge = r => `<span class="badge ${category(r)}">${category(r)==="stale"?"Delayed · ":""}${titles[r.phase]}</span>`;
+const badge = r => `<span class="badge ${category(r)}">${category(r)==="stale"?"Delayed · ":""}${r.preflight?"Preflight only":titles[r.phase]}</span>`;
 const runningFirst = rows => {
     const byTime = [...rows].sort((a,b)=> b.updated-a.updated || b.number-a.number);
     return byTime.find(r=>category(r)==="active") || byTime.find(r=>r.phase!=="queued") || byTime[0];
@@ -99,6 +98,7 @@ function evidence(r) {
       r.phase==="failed"?["Workflow failed","The coordinator reported a failure. Review the local run log before relying on its results."]:
       r.phase==="needs-review"&&caps ? [`${caps} capped ${caps===1?"response":"responses"}`,"Some responses hit the length limit. The workflow was held for review."]:
       r.phase==="needs-review"?["Review required","The coordinator withheld verification. Inspect the local records."]:
+      r.preflight?["Preflight passed","The preflight receipt matches the plan. No synchronized start or completed review has been reported."]:
       r.phase==="queued"?["Awaiting a start","A plan exists. The coordinator has not reported a start for this run."]:
       category(r)==="stale"?["Update delayed","The last run update is over 150 seconds old. Current activity is unknown."]:
       r.phase==="checking"?["Checking results","The responses are in. Waiting for a consistent workflow receipt."]:
@@ -119,13 +119,13 @@ function detail(r){
          <dl>${[[isPending(r)?"Elapsed":"Duration",elapsed],["Tokens",num(sum(r,"tokens"))],["Peak parallel",r.peak||"—"],["Retries",sum(r,"retries")]].map(([k,v])=>`<div><dt>${k}</dt><dd>${v}</dd></div>`).join("")}</dl>
        </section>
        <section class="evidence">${evidence(r)}</section>
-       <div class="source"><span>${r.start?"Started "+when(r.start):"Planned "+when(r.created)}</span><span>${r.start?"Run updated "+when(r.updated)+" UTC":"No start reported"}</span></div>
+       <div class="source"><span>${r.start?"Started "+when(r.start):"Planned "+when(r.created)}</span><span>${r.start?"Run updated "+when(r.updated)+" UTC":r.preflight?"Preflight "+when(r.updated)+" UTC":"No start reported"}</span></div>
     </div>`;
 }
 function historyTable(rows,r){
     if(!rows.length)return '<p class="note">Select a different status or series to see runs.</p>';
     return `<div class="row headings" aria-hidden="true"><span>Run</span><span>Series · Edition</span><span>Model</span><span>Status</span><span>Responses</span><span>Thresholds met</span><span>Last change · UTC</span></div>` +
-    rows.map(q=>`<button class="row entryRow" data-id="${q.number}" aria-label="View run ${q.number}, series ${q.series}, edition ${q.edition}, ${titles[q.phase]}" aria-pressed="${q.number===r.number}">
+    rows.map(q=>`<button class="row entryRow" data-id="${q.number}" aria-label="View run ${q.number}, series ${q.series}, edition ${q.edition}, ${q.preflight?"Preflight only":titles[q.phase]}" aria-pressed="${q.number===r.number}">
         <strong>${pad(q.number)}</strong><span>${pad(q.series)} · E${q.edition}</span><span>${model(q)}</span>
         <span>${badge(q)}</span><span>${sum(q,"done")}<small> / ${sum(q,"total")}</small></span>
         <span>${q.checks ? `${q.checks.met}<small> / ${q.checks.cases}</small>`:"—"}</span>
@@ -152,6 +152,8 @@ function render(){
     if(r?.number!==focusId)focusId=0;
     $("detail").innerHTML=detail(r);
     if(stage!==-1)selectStage(stage);
+    const done=rows.filter(q=>q.phase==="verified");
+    $("assignments").textContent=done.length ? num(done.reduce((total,q)=>total+q.agents,0))+" review assignments across "+done.length+" verified "+(done.length===1?"run":"runs") : "No verified assignments in this view";
     $("matching").textContent=rows.length;
     $("runs").innerHTML=historyTable(rows,r);
     $("published").textContent=`Snapshot published ${when(snapshot.published)} UTC`;
@@ -187,6 +189,7 @@ function validate(obj){
         require(["number","series","edition","agents","groups","created","updated","peak"].every(k=>nat(r[k])));
         require(r.number>0 && !ids.has(r.number) && r.agents>0 && r.groups>0 && r.updated<=253402300799 && r.created<=253402300799);
         ids.add(r.number);
+        require(typeof r.preflight==="boolean" && (!r.preflight || r.phase==="queued"));
         require(r.start===null || (nat(r.start)&&r.start<=r.updated));
         require([null,4,30].includes(r.model)&&typeof r.phase==="string"&&Object.hasOwn(titles,r.phase));
         require(Array.isArray(r.stages)&&r.stages.length===3);
@@ -204,23 +207,6 @@ function validate(obj){
         }else require(r.checks===null);
     }
     return obj;
-}
-function bytes(s){
-    return Uint8Array.from(atob(s.replace(/-/g,"+").replace(/_/g,"/")),c=>c.charCodeAt(0));
-}
-async function decode(envelope,token){
-    if(envelope.v!==1||typeof envelope.box!=="string"||envelope.box.length>1000000)throw Error("Unknown feed");
-    const k=await crypto.subtle.importKey("raw",bytes(token),"AES-GCM",false,["decrypt"]);
-    const buffer=await crypto.subtle.decrypt({name:"AES-GCM",iv:bytes(envelope.iv),
-        additionalData:new TextEncoder().encode("swarm-monitor/v1")},k,bytes(envelope.box));
-    return validate(JSON.parse(new TextDecoder().decode(buffer)));
-}
-function session(value){
-    try{
-        if(value===undefined)return sessionStorage.getItem(storeName)||"";
-        if(value)sessionStorage.setItem(storeName,value);
-        else sessionStorage.removeItem(storeName);
-    }catch{ return ""; }
 }
 async function readFeed(signal,force){
     const options={signal,credentials:"omit",cache:"no-store",referrerPolicy:"no-referrer",redirect:"error"};
@@ -241,78 +227,53 @@ async function readFeed(signal,force){
                 }
                 const file=await resp.json();
                 if(file.encoding==="base64" && typeof file.content==="string" && file.size<1000000){
-                    const envelope=JSON.parse(atob(file.content));
-                    return {envelope,direct:true};
+                    const frame=JSON.parse(atob(file.content));
+                    return {frame,direct:true};
                 }
             }
         }catch(err){if(signal.aborted)throw err;}
     }
     const resp=await fetch(feed,options);
     if(!resp.ok)throw Error("Feed unavailable");
-    return {envelope:await resp.json(),direct:false};
+    return {frame:await resp.json(),direct:false};
 }
-async function refresh(token=key,force=false){
-    if(inFlight||!token)return;
-    if(!/^[a-zA-Z0-9_-]{43}$/.test(token)){
-        $("message").textContent="Enter the complete private link or viewer key.";
-        return;
-    }
+async function refresh(force=false){
+    if(inFlight)return;
     const ctl=new AbortController();
     inFlight=ctl;
     const timer=setTimeout(()=>ctl.abort(),12500);
-    $("refresh").disabled=$("unlock").disabled=true;
-    $("message").textContent="Opening the latest snapshot…";
-    let downloaded=false;
+    $("refresh").disabled=$("retry").disabled=true;
+    $("message").textContent="Loading the latest published snapshot…";
     try {
-        const {envelope:frame,direct}=await readFeed(ctl.signal,force);
-        downloaded=true;
-        const next=await decode(frame,token);
+        const {frame,direct}=await readFeed(ctl.signal,force);
+        const next=validate(frame);
         if(inFlight!==ctl)return;
-        key=token;session(key);$("secret").value="";
         offline=false;
         lastRead=now();
         const older=!!snapshot && next.published<snapshot.published;
         if(direct)lastRecordRead=lastRead;
         wentBack=older && (direct || lastRead-lastRecordRead>120);
         if(!older)snapshot=next;
-        $("dashboard").hidden=$("tools").hidden=false;
-        $("gate").hidden=$("private").hidden=true;
+        $("dashboard").hidden=false;
+        $("loading").hidden=true;
         render();
         if(force)toast(older?"Kept the newer snapshot":direct?"GitHub snapshot checked":"Loaded from the file cache");
     }catch{
         if(inFlight!==ctl)return;
         if(snapshot){offline=true;notices();}
         else{
-            $("message").textContent=downloaded?"Unable to open this snapshot. Check your private link.":"Could not reach the feed. Check your connection and retry.";
-            if(!downloaded)$("secret").value=token;
+            $("message").textContent="Unable to load a valid snapshot. The monitor will retry in 30 seconds.";
+            $("retry").hidden=false;
         }
     }finally{
         clearTimeout(timer);
         if(inFlight===ctl){
             inFlight=null;
-            $("refresh").disabled=$("unlock").disabled=false;
+            $("refresh").disabled=$("retry").disabled=false;
         }
     }
 }
-$("access").addEventListener("submit",e=>{
-    e.preventDefault();
-    const t=$("secret").value.trim().split("#view=").pop();
-    $("secret").value="";
-    void refresh(t);
-});
-$("refresh").onclick=()=>refresh(key,true);
-$("lock").onclick=()=>{
-    inFlight?.abort();inFlight=null;
-    session("");key="";snapshot=null;
-    $("dashboard").replaceChildren();
-    location.replace(location.pathname);
-};
-$("copy").onclick=async()=>{
-    try{
-        await navigator.clipboard.writeText(location.origin+location.pathname+"#view="+key);
-        toast("Private viewer link copied. Keep it confidential.");
-    }catch{toast("Clipboard unavailable. Use your original viewer link.");}
-};
+$("refresh").onclick=$("retry").onclick=()=>refresh(true);
 $("series").onchange=e=>{
     campaign=Number(e.target.value);focusId=0;stage=-1;render();
 };
@@ -340,62 +301,14 @@ $("detail").addEventListener("pointerover",e=>{
 $("detail").addEventListener("pointerout",e=>{
     if(e.target.closest("[data-stage]")&&!e.relatedTarget?.closest?.("[data-stage]"))selectStage(stage);
 });
-function start(){
-    const fragment=location.hash;
-    if(fragment)history.replaceState(null,"",location.pathname);
-    const token=fragment?new URLSearchParams(fragment.slice(1)).get("view"):session();
-    if(token)void refresh(token);
-}
-window.addEventListener("hashchange",start);
-window.addEventListener("pageshow",e=>{if(e.persisted&&snapshot&&!session())location.reload();});
 document.addEventListener("visibilitychange",()=>{
-    if(!document.hidden && key && now()-lastRead>=10)void refresh();
+    if(!document.hidden && now()-lastRead>=10)void refresh();
 });
-setInterval(()=>{if(!document.hidden && key)void refresh();},30000);
+setInterval(()=>{if(!document.hidden)void refresh();},30000);
 setInterval(()=>{
     if(!snapshot||document.hidden)return;
     if(snapshot.runs.filter(q=>category(q)==="stale").length!==staleCount)render();
     else notices();
 },5000);
 
-// The lock-screen illustration is decorative. It contains no run data.
-function drawMesh(){
-    const canvas=$("mesh"),ctx=canvas.getContext("2d");
-    const w=canvas.clientWidth,h=canvas.clientHeight;
-    if(!w||!h)return;
-    const scale=Math.min(devicePixelRatio||1,2);
-    canvas.width=w*scale;canvas.height=h*scale;
-    ctx.scale(scale,scale);ctx.translate(w*.5,h*.5);
-    let seed=895;
-    function rnd(){seed=(seed*16807)%2147483647;return seed/2147483647;}
-    const radius=Math.min(w*.327,h*.366);
-    const nodes=[];
-    for(let j=0;j<480;j++){
-        const theta=j*2.39996,y=(j+.5)/240-1,rr=Math.sqrt(1-y*y);
-        const x=rr*Math.sin(theta),depth=rr*Math.cos(theta);
-        const d=1+.045*Math.cos(theta*6+y*3)+.035*Math.sin(y*9);
-        nodes.push({x:x*radius*d,y:y*radius*d,z:depth*radius*d,alpha:.09+.91*Math.pow((depth+1)/2,1.45)});
-    }
-    ctx.rotate(-.42);
-    ctx.lineWidth=.7;
-    for(const n of nodes){
-        for(const p of nodes){
-            if(n.x>=p.x)continue;
-            const dist=Math.hypot(n.x-p.x,n.y-p.y,n.z-p.z)/radius;
-            if(dist>.224)continue;
-            ctx.strokeStyle=`rgba(115,209,236,${n.alpha*(.224-dist)*3.9})`;
-            ctx.beginPath();ctx.moveTo(n.x,n.y);ctx.lineTo(p.x,p.y);ctx.stroke();
-        }
-        const s=(rnd()>.91?2.05:1.1)*(.6+n.alpha*.8);
-        ctx.fillStyle=`rgba(173,239,255,${n.alpha})`;
-        ctx.beginPath();ctx.arc(n.x,n.y,s,0,Math.PI*2);ctx.fill();
-    }
-    for(const t of [-.35,.04,.25]){
-        ctx.save();ctx.rotate(t);ctx.beginPath();ctx.strokeStyle="rgba(133,207,233,.34)";
-        ctx.ellipse(0,0,radius*1.43,radius*.38,0,0,Math.PI*2);ctx.stroke();
-        const a=t*6+1;ctx.beginPath();ctx.fillStyle="#adfaff";
-        ctx.arc(Math.cos(a)*radius*1.43,Math.sin(a)*radius*.38,2,0,Math.PI*2);ctx.fill();ctx.restore();
-    }
-}
-new ResizeObserver(drawMesh).observe($("mesh"));
-start();
+void refresh();

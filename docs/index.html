@@ -9,54 +9,47 @@
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src https://raw.githubusercontent.com https://api.github.com; object-src 'none'">
   <title>Swarm monitor</title>
   <link rel="icon" href="mark.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="style.css">
-  <script defer src="app.js"></script>
+  <link rel="stylesheet" href="style.css?v=4">
+  <script defer src="app.js?v=4"></script>
 </head>
 <body>
   <header>
     <div class="wrap top">
       <h1><img alt="" width="32" height="32" src="mark.svg">Swarm monitor</h1>
-      <div id="tools" hidden>
+      <div id="tools">
         <span id="ping" class="small" role="status"></span>
         <button class="icon" id="refresh" title="Refresh now" aria-label="Refresh now">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 4v6h-6M3 20v-6h6M4 9a8.5 8.5 0 0 1 14.1-3L21 10M3 14l3 4a8.5 8.5 0 0 0 14-3"/></svg>
         </button>
-        <button class="icon" id="copy" title="Copy private viewer link" aria-label="Copy private viewer link">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 14a5 5 0 0 0 7 0l4-4a5 5 0 0 0-7-7l-2 2m2 5a5 5 0 0 0-7 0l-4 4a5 5 0 0 0 7 7l2-2"/></svg>
-        </button>
-        <button class="icon" id="lock" title="Lock this tab" aria-label="Lock this tab">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>
-        </button>
       </div>
-      <span id="private" class="label">Private workspace</span>
     </div>
   </header>
   <main class="wrap">
-    <section id="gate">
-      <canvas aria-hidden="true" id="mesh"></canvas>
-      <form id="access" autocomplete="off">
-        <div class="label eyebrow">Read-only access</div>
-        <h2>Swarm activity</h2>
-        <p>Follow agent runs from the first proposal through peer review and verification.</p>
-        <label for="secret">Private link or viewer key</label>
-        <div class="entry"><input type="password" id="secret" aria-describedby="message" required placeholder="Paste to unlock" autocapitalize="none" autocomplete="off" spellcheck="false">
-        <button class="primary" id="unlock" type="submit">Open <span>→</span></button></div>
-        <div class="small" id="message" role="status">Your browser decrypts the snapshot locally.</div>
-        <noscript>Enable JavaScript to open this dashboard.</noscript>
-      </form>
+    <section id="loading" role="status">
+      <h2>Swarm activity</h2>
+      <p id="message">Loading the latest published snapshot…</p>
+      <button class="primary" id="retry" hidden>Try again</button>
+      <noscript>Enable JavaScript to load the dashboard.</noscript>
     </section>
     <div id="dashboard" hidden>
       <p class="banner" id="alert" role="alert" hidden></p>
       <nav id="totals" aria-label="Filter runs by status"></nav>
       <div id="detail"></div>
       <section id="history">
-        <div class="line"><h2>Run history <span id="matching"></span></h2>
+        <div class="line"><div><h2>Run history <span id="matching"></span></h2><p class="note" id="assignments"></p></div>
           <label class="choice">Series
             <select id="series" aria-label="Filter by series"><option value="0">All series</option></select>
           </label>
         </div>
         <div id="runs"></div>
       </section>
+      <details id="guide">
+        <summary>How to read these results</summary>
+        <p>Each ring represents one stage. The outer ring counts proposals, the middle ring counts peer reviews, and the inner ring counts group reports. Select a stage to isolate it. Amber segments show capped responses.</p>
+        <p>Each verified run has a saved workflow receipt. The local observer checks it against the inputs, logs, response records and reported Rattle results. A run can pass these checks even when some numerical thresholds are missed.</p>
+        <p>Review assignments count agent roles across runs. Repeated runs reuse the same fixed test cases. The numbers do not establish design approval.</p>
+        <p>Run times come from synchronized records. A planned run can pass preflight before a start is reported. A delayed run has not reported progress for more than 150 seconds. The last published time changes only when the observer sees new data.</p>
+      </details>
       <footer><span id="published"></span><span>Check every 30 s · All times UTC</span></footer>
     </div>
   </main>
